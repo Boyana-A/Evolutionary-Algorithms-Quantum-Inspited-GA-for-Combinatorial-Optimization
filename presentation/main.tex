@@ -1,0 +1,445 @@
+% Build:  make          -> slides only            (main.pdf)
+%         make notes    -> slides + notes page    (main-notes.pdf, notes on the right half of each page)
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+
+\ifdefined\withnotes
+  \usepackage{pgfpages}
+  \setbeameroption{show notes on second screen=right}
+\fi
+
+% ---- theme ----------------------------------------------------------------
+%\usetheme{Madrid}
+\usetheme{Warsaw}
+\definecolor{qcol}{HTML}{2A76D2}   % QIGA
+\definecolor{gcol}{HTML}{E8663A}   % classical GA
+\definecolor{rcol}{HTML}{1FA87A}   % random search
+\usecolortheme[named=qcol]{structure}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+\setbeamerfont{note page}{size=\footnotesize}
+
+\newcommand{\qiga}{\textcolor{qcol}{\textbf{QIGA}}}
+\newcommand{\ga}{\textcolor{gcol}{\textbf{GA}}}
+\newcommand{\who}[1]{\hfill{\scriptsize\textcolor{gray}{#1}}}
+
+% ---- presenters (edit) ----------------------------------------------------
+\newcommand{\pone}{Boyana Anastasova, TU Sofia}
+\newcommand{\ptwo}{Mihail Andreev, TU Sofia}
+\newcommand{\pthree}{Stilyana Stoichkova, TU Sofia}
+
+\title{Quantum-Inspired Genetic Algorithm\\ for Combinatorial Optimization}
+\subtitle{QIGA vs.\ classical GA on 0/1 Knapsack and TSP}
+\author{\pone \and \ptwo \and \pthree}
+\institute{Evolutionary Algorithms --- FDIBA}
+\date{\today}
+
+\begin{document}
+
+% ============================================================================
+\begin{frame}[plain]
+  \titlepage
+  \note{\textbf{[\pone, 0:30]} Greet. Introduce the team and the split: \pone{} explains the idea, \ptwo{} the implementation and experiment design, \pthree{} the results and conclusions. Total about 18 minutes.}
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+  \note{\textbf{[\pone, 0:30]} Four parts. Part 1 (\pone): problems and the Q-bit idea. Part 2 (\ptwo): the implementation and how we compare fairly. Part 3 (\pthree): results, what we learned, conclusion.}
+\end{frame}
+
+% ============================================================================
+\section{Problem and idea}
+
+\begin{frame}{The task}
+  \begin{itemize}
+    \item Implement \qiga{} for two combinatorial problems:
+      \begin{itemize}
+        \item \textbf{0/1 knapsack} --- binary vector, maximize value under a weight limit
+        \item \textbf{TSP} --- permutation of cities, minimize tour length
+      \end{itemize}
+    \item Each gene is a \textbf{Q-bit}; we \emph{observe} it to get a bit
+    \item \textbf{Compare to a classical GA on convergence speed}
+    \item Stack: Python, DEAP (classical GA), custom Q-bit code
+  \end{itemize}
+  \vspace{1ex}
+  \begin{block}{Research question}
+    Does representing genes as probability amplitudes make the search converge faster than a classical GA, at the same number of fitness evaluations?
+  \end{block}
+  \note{\textbf{[\pone, 1:00]} Read the task. Stress the research question: we compare \emph{convergence speed} at an equal evaluation budget --- not wall-clock time and not population size. Knapsack is the natural binary problem; TSP is a permutation problem, so it needs a trick that we show later.}
+\end{frame}
+
+\begin{frame}{The Q-bit}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item A Q-bit is a pair of amplitudes $[\alpha,\beta]$ with $\alpha^2+\beta^2=1$
+        \item Observation gives
+          \[ P(0)=\alpha^2,\qquad P(1)=\beta^2 \]
+        \item Start: $\alpha=\beta=1/\sqrt2$ $\Rightarrow$ every solution is equally likely
+        \item A Q-chromosome is therefore a \textbf{probability distribution over solutions}, not one solution
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=2.2]
+        \draw[->] (-0.1,0) -- (1.2,0) node[right] {$\alpha$};
+        \draw[->] (0,-0.1) -- (0,1.2) node[above] {$\beta$};
+        \draw[gray] (1,0) arc (0:90:1);
+        \draw[very thick,qcol,-{Stealth}] (0,0) -- (45:1) node[above right] {$\theta=45^\circ$};
+        \draw[thick,gcol,-{Stealth}] (0,0) -- (75:1);
+        \draw[gcol,->] (50:0.45) arc (50:72:0.45) node[midway,right] {\scriptsize $\Delta\theta$};
+        \node[below,font=\scriptsize] at (0.6,-0.15) {rotation changes $P(1)$};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \note{\textbf{[\pone, 1:00]} A classical gene is a 0 or a 1. A Q-bit stores two numbers whose squares sum to one. When we measure it we get 0 with probability alpha squared and 1 with probability beta squared. At the start all amplitudes are $1/\sqrt2$, i.e.\ a fair coin, so the whole space is covered uniformly. Learning means \emph{rotating} the vector on the circle: a small rotation shifts the coin towards 0 or 1.}
+\end{frame}
+
+\begin{frame}{QIGA loop (Han \& Kim, 2002)}
+  \centering
+  \begin{tikzpicture}[node distance=14mm and 12mm, every node/.style={font=\small},
+      box/.style={draw,rounded corners,thick,minimum width=27mm,minimum height=10mm,align=center,fill=qcol!10}]
+    \node[box] (q) {Q-chromosome\\ $q_j$};
+    \node[box,right=of q] (x) {Observe\\ bit string $x_j$};
+    \node[box,right=of x] (f) {Decode \&\\ evaluate};
+    \node[box,below=of f] (b) {Update attractor\\ $b_j$ (best seen)};
+    \node[box,below=of x,fill=gcol!15] (r) {Rotate $q_j$\\ towards $b_j$};
+    \node[box,below=of q,fill=rcol!15] (m) {Migration\\ (local / global)};
+    \draw[-{Stealth},thick] (q) -- (x);
+    \draw[-{Stealth},thick] (x) -- (f);
+    \draw[-{Stealth},thick] (f) -- (b);
+    \draw[-{Stealth},thick] (b) -- (r);
+    \draw[-{Stealth},thick] (r) -- (m);
+    \draw[-{Stealth},thick] (m) -- (q);
+  \end{tikzpicture}
+  \vspace{1ex}
+  \begin{itemize}
+    \item \textbf{No crossover, no selection}: information spreads only through the attractors
+    \item Optional gates: quantum NOT (mutation) and $H_\varepsilon$ (keeps $P\in[\varepsilon,1-\varepsilon]$)
+  \end{itemize}
+  \note{\textbf{[\pone, 1:15]} Walk the loop clockwise. Each individual has a Q-chromosome and an attractor $b_j$, the best solution it has observed. (1) observe, (2) decode and evaluate, (3) update the attractor, (4) rotate the Q-bits where the observation and the attractor differ, (5) migration: every generation the attractor is replaced by the best one in the local group, and every 100 generations by the global best. Key difference from a GA: there is no crossover and no selection --- the population is replaced by a \emph{distribution} that is pulled towards good solutions. Mention $H_\varepsilon$ here; it returns in the results.}
+\end{frame}
+
+\begin{frame}{Rotation: how the Q-bits learn}
+  \begin{itemize}
+    \item Rotate only where observation $x_j$ and attractor $b_j$ differ
+    \item Direction from the Han \& Kim lookup table; step $\Delta\theta = 0.01\pi$
+    \item If $x_j$ is worse than $b_j$: rotate \textbf{towards $b_j$}
+    \item Over time $P(1)\to 0$ or $1$: the Q-bits \emph{collapse} and the search becomes exploitation
+  \end{itemize}
+  \vspace{1ex}
+  \begin{alertblock}{Intuition}
+    Early generations explore like random search; late generations sample nearly the same solution. This exploration$\to$exploitation shift is built into the representation.
+  \end{alertblock}
+  \note{\textbf{[\pone, 0:45]} Rotation is the only learning operator. The lookup table in the paper decides the direction from the bits of the observation and the attractor and whether the observation is better. With $\Delta\theta=0.01\pi$ it takes many generations to move a probability from 0.5 to near 0 or 1. When it gets there the Q-bit is frozen --- that will be the key weakness in our results. Hand over to \ptwo.}
+\end{frame}
+
+% ============================================================================
+\section{Implementation and setup}
+
+\begin{frame}{Software architecture}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \textbf{\texttt{qiga}} (core)
+      \begin{itemize}
+        \item \texttt{problems/}: Knapsack, TSP, generators
+        \item \texttt{representations/}: Q-bit gates, Q-chromosome, decoders
+        \item \texttt{operators/}: DEAP registry, rotation table
+        \item \texttt{algorithms/}: QIGA, ClassicalGA, random search, \texttt{Evaluator}
+        \item \texttt{experiments/}: YAML specs, parallel runner, statistics
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \textbf{\texttt{qiga\_viz}} (figures)
+      \begin{itemize}
+        \item convergence, ECDF, box plots, sweeps
+        \item Q-bit heatmap, TSP tour animation
+      \end{itemize}
+      \vspace{1ex}
+      \textbf{Quality}
+      \begin{itemize}
+        \item pydantic-validated configs
+        \item seeded RNG $\Rightarrow$ reproducible
+        \item $\sim$350 tests, 99\,\% coverage
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{\textbf{[\ptwo, 1:00]} The framework has two packages. The core has problems, algorithms, and an experiment runner driven by YAML files. Viz is separate so the core does not depend on matplotlib. All algorithms share one template; every fitness evaluation goes through a counting \texttt{Evaluator} --- this is what makes the equal-budget comparison exact: a generation that would cross the budget is cut short. All randomness uses seeded numpy generators, so runs are reproducible regardless of number of workers.}
+\end{frame}
+
+\begin{frame}{From Q-bits to solutions: decoders}
+  QIGA always works on bit strings; a \textbf{decoder} turns the observed bits into a solution.
+  \vspace{1ex}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Knapsack}
+      \begin{itemize}
+        \item 1 Q-bit per item; the bits \emph{are} the solution
+        \item Overweight $\Rightarrow$ fitness 0 (optional greedy repair)
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \textbf{TSP: random keys (Bean)}
+      \begin{itemize}
+        \item Each city gets $\lceil\log_2 n\rceil+1$ Q-bits $\to$ integer key
+        \item Visit cities in order of their keys
+        \item \textbf{Every bit string is a valid tour}
+      \end{itemize}
+      \vspace{0.5ex}
+      {\footnotesize e.g.\ keys $(5,\,2,\,7,\,1)$ $\Rightarrow$ tour $4\to2\to1\to3$}
+    \end{column}
+  \end{columns}
+  \note{\textbf{[\ptwo, 1:15]} Knapsack maps one-to-one. TSP is the interesting part: a bit string cannot be a permutation directly, and applying crossover-like repair to a Q-bit makes no sense. We use random keys: each city gets a few Q-bits that are read as an integer key (most significant bit first), and the tour visits cities sorted by key. Ties keep the index order so decoding is deterministic. Advantage: no invalid tours, no repair. Disadvantage, which we will see later: one flipped high bit can move a city to anywhere in the tour, so the landscape is less smooth than for a 2-opt move.}
+\end{frame}
+
+\begin{frame}{The classical GA baseline (DEAP)}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item Generational GA, elitism 1, population 50
+        \item Tournament selection (size 3)
+        \item Crossover prob.\ 0.9, mutation prob.\ 1.0
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \small
+      \begin{tabular}{lll}
+        \toprule
+         & Knapsack & TSP \\
+        \midrule
+        Crossover & two-point & order (OX) \\
+        Mutation & bit flip $1/n$ & inversion \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \vspace{1ex}
+  \begin{block}{Important asymmetry}
+    The GA uses \textbf{problem-aware operators} for TSP (OX, inversion = a 2-opt move). QIGA only rotates bits.
+  \end{block}
+  \note{\textbf{[\ptwo, 0:45]} The classical GA is built on DEAP. Operators are chosen from the problem's encoding. For TSP the GA has permutation operators --- order crossover and inversion, which is a 2-opt move. We deliberately used the standard setup, not a weakened one. Be honest about the asymmetry: the GA gets tour-aware operators, QIGA works on bits through a decoder. The comparison is fair on budget, not on the amount of problem knowledge.}
+\end{frame}
+
+\begin{frame}{Experimental design}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{itemize}
+        \item \textbf{8 instances}
+          \begin{itemize}
+            \item Knapsack: strongly corr.\ $n{=}100,250,500$; uncorrelated and weakly corr.\ $n{=}250$
+            \item TSP: random Euclidean, $n{=}30,50,100$
+          \end{itemize}
+        \item \textbf{3 algorithms}: QIGA (paper defaults), GA, random search
+        \item \textbf{30 seeds}, \textbf{30\,000 evaluations} each
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \textbf{Metrics} (gap to reference, \%)
+      \begin{itemize}
+        \item \textbf{final gap}: quality at the end
+        \item \textbf{anytime gap}: mean gap over the whole run = \emph{convergence speed} in one number
+        \item \textbf{evals to target}: ECDF
+      \end{itemize}
+      \textbf{Statistics}: Mann--Whitney U (Holm), Vargha--Delaney $A_{12}$, Friedman
+    \end{column}
+  \end{columns}
+  \vspace{1ex}
+  {\footnotesize Reference: exact DP optimum (knapsack); best tour found by any run (TSP).}
+  \note{\textbf{[\ptwo, 1:15]} Eight instances, three algorithms, 30 seeds, 30k evaluations each --- the comparison experiment alone is 720 runs. Random search is the floor every algorithm must beat. Convergence speed is measured three ways: the final gap, the anytime gap (area under the gap-vs-evaluations curve, divided by budget --- low means good solutions early), and evaluations-to-target as a runtime ECDF. Knapsack reference is the exact optimum from dynamic programming. For TSP we do not know the optimum, so gaps are relative to the best tour found by any run --- comparable only between algorithms on the same instance. Tests: pairwise Mann--Whitney with Holm correction, effect size A12, Friedman across problems.}
+\end{frame}
+
+\begin{frame}{Seeing the algorithm work}
+  \centering
+  \includegraphics[width=0.78\textwidth]{figures/qbits_knapsack.pdf}
+  \vspace{-1ex}
+
+  {\footnotesize Population-mean $P(\text{observe }1)$ per Q-bit, knapsack $n{=}100$. Gray = undecided, blue $\to$ 1, orange $\to$ 0.}
+  \note{\textbf{[\ptwo, 0:45]} Our own visualization of one QIGA run. Rows are Q-bits (items), columns are evaluations. On the left everything is gray: a fair coin. Within about 5000 evaluations almost every Q-bit has committed to 0 or 1. After that the picture is frozen: every observation is nearly the same solution. This is the mechanism behind the results in the next part. Hand over to \pthree.}
+\end{frame}
+
+% ============================================================================
+\section{Results}
+
+\begin{frame}{Convergence: knapsack}
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/conv_knapsack.pdf}
+  \begin{itemize}
+    \item Median best-so-far over 30 seeds, band = interquartile range
+    \item \qiga{} keeps pace with the \ga{} for the first $\sim$5k evaluations, then flattens
+  \end{itemize}
+  \note{\textbf{[\pthree, 1:00]} Median gap to optimum as a function of evaluations; blue is QIGA, orange the GA, green random search. QIGA is clearly better than random search, and early on it follows the GA closely. Around 5--10 thousand evaluations the QIGA curve flattens --- that is the Q-bit collapse we saw in the heatmap --- while the GA keeps improving. Same picture for uncorrelated and strongly correlated knapsacks.}
+\end{frame}
+
+\begin{frame}{Convergence: TSP}
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/conv_tsp.pdf}
+  \begin{itemize}
+    \item On TSP the \ga{} is faster \textbf{from the very start}
+    \item $n{=}100$: \qiga{} is still improving, but 20\,\% vs.\ 6\,\% final gap
+  \end{itemize}
+  \note{\textbf{[\pthree, 0:45]} On TSP it is worse for QIGA: the GA is ahead from the first few hundred evaluations. For n=100 QIGA has not collapsed by the end of the budget, but it is still far behind. QIGA is again far better than random search --- the quantum-inspired search does learn something.}
+\end{frame}
+
+\begin{frame}{Final quality (30\,000 evaluations)}
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/final_gap.pdf}
+  \vspace{-1ex}
+  \begin{center}
+    \scriptsize\setlength{\tabcolsep}{4pt}
+    \begin{tabular}{lcccccccc}
+      \toprule
+       & K-sc100 & K-sc250 & K-sc500 & K-unc250 & K-wc250 & TSP30 & TSP50 & TSP100 \\
+      \midrule
+      \qiga & 2.04 & 2.95 & 3.65 & 3.15 & 3.74 & 42.2 & 34.6 & 20.3 \\
+      \ga   & \textbf{0.99} & \textbf{1.40} & \textbf{2.02} & \textbf{0.74} & \textbf{1.52} & \textbf{14.8} & \textbf{9.5} & \textbf{5.8} \\
+      Random & 3.81 & 4.60 & 5.06 & 27.57 & 6.78 & 133.7 & 147.6 & 130.2 \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \note{\textbf{[\pthree, 0:45]} Mean final gap in percent for all eight instances. The GA wins on every instance, and QIGA beats random search on every instance. Gaps on knapsack are small in absolute terms, 1--4\%; TSP gaps are bigger because the reference is only the best tour any run found. Note the uncorrelated knapsack: random search is at 27\%, QIGA 3\%, GA 0.7\% --- so QIGA is nowhere near ``bad''.}
+\end{frame}
+
+\begin{frame}{Is the difference real?}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item Mann--Whitney U, Holm-corrected: GA vs.\ QIGA $p<0.001$ on all instances, \textbf{large effect} ($A_{12}$)
+        \item Same for \emph{anytime gap}: the GA also finds good solutions \textbf{sooner}
+        \item Friedman across 8 problems: $p=3\cdot10^{-4}$
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \centering
+      \begin{tabular}{lc}
+        \toprule
+        Algorithm & Mean rank \\
+        \midrule
+        \ga{} & 1.0 \\
+        \qiga{} & 2.0 \\
+        Random search & 3.0 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \vspace{1ex}
+  \begin{alertblock}{Answer to the research question}
+    With the paper's settings, \qiga{} does \textbf{not} converge faster than the classical GA --- on both problems.
+  \end{alertblock}
+  \note{\textbf{[\pthree, 1:00]} Statistics confirm that this is not noise. The GA beats QIGA on every instance with Holm-corrected p below 0.001 and a large effect size; the ranking across problems is GA first, QIGA second, random search third in every instance, so mean ranks are exactly 1, 2, 3. The honest answer to the project's question is a negative result for the default QIGA. The more interesting question is why, and whether it can be fixed.}
+\end{frame}
+
+\begin{frame}{Why does QIGA stall?}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \begin{enumerate}
+        \item \textbf{Premature collapse}: $P\to0/1$, so observations repeat the same solution (heatmap)
+        \item \textbf{Small population} (10) and no recombination: only attractors share information
+        \item \textbf{TSP}: random keys are not tour-aware; one flipped bit can move a city anywhere
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \centering
+      \includegraphics[height=0.42\textheight]{figures/tour.pdf}
+
+      {\scriptsize Best tour found by QIGA, TSP $n{=}30$}
+    \end{column}
+  \end{columns}
+  \vspace{1ex}
+  $\Rightarrow$ Hypothesis: \textbf{keep the Q-bits open} (do not let $P$ reach 0 or 1).
+  \note{\textbf{[\pthree, 1:00]} Three causes. First, collapse: after a few thousand evaluations every observation is nearly the same, so extra evaluations are wasted. Second, there is no crossover; the only communication between individuals is attractor migration. Third, specific to TSP: random keys discard the tour structure. Our hypothesis from the heatmap: if we stop the probabilities from reaching 0 or 1, the algorithm keeps exploring. That is exactly what the $H_\varepsilon$ gate in the 2004 paper does.}
+\end{frame}
+
+\begin{frame}{Fix: the $H_\varepsilon$ gate keeps Q-bits open}
+  \centering
+  \includegraphics[width=0.92\textwidth]{figures/sweep_epsilon_knapsack.pdf}
+  \begin{itemize}
+    \item Knapsack $n{=}250$, median final gap (uncorrelated / strongly corr.): $\varepsilon{=}0$: \textbf{3.07 / 3.02\,\%} $\to$ $\varepsilon{=}0.005$--$0.01$: \textbf{1.0--1.1 / 1.6--1.9\,\%}
+  \end{itemize}
+  \note{\textbf{[\pthree, 1:15]} Parameter sweep over epsilon, 800 runs for the knapsack sweep in total. Epsilon is the minimum probability allowed for either outcome. Median final gap drops from about 3\% to about 1\% on the uncorrelated instance and to 1.6--1.9\% on the strongly correlated one. Too large epsilon hurts again on the uncorrelated instance --- it becomes noise. Other knobs from the sweeps: smaller rotation angle 0.005$\pi$ gives 1.8/2.3\%, global migration every 500 generations gives 1.5/2.6\%, and turning global migration off is much worse (9.8/3.9\%).}
+\end{frame}
+
+\begin{frame}{Fix on TSP, and with repair}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \textbf{TSP: median tour length}
+      \vspace{0.5ex}
+
+      \footnotesize
+      \begin{tabular}{lcc}
+        \toprule
+         & $n{=}30$ & $n{=}50$ \\
+        \midrule
+        QIGA defaults & 6640 & 11424 \\
+        QIGA $\varepsilon{=}0.005$--$0.01$ & 6022--6521 & 10228--10352 \\
+        Classical GA & \textbf{5532} & \textbf{9294} \\
+        \bottomrule
+      \end{tabular}
+      \normalsize
+      \begin{itemize}
+        \item $H_\varepsilon$ helps, but the \ga{} stays ahead
+        \item Bits per key (4/6/8) barely matter
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \textbf{Knapsack with greedy repair}
+      \begin{itemize}
+        \item Infeasible solutions fixed by dropping worst-ratio items, then adding best-ratio items
+        \item Both algorithms within \textbf{0.1\,\%} of the optimum, no significant difference in final quality
+        \item The \ga{} still gets there sooner
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{\textbf{[\pthree, 0:45]} For TSP epsilon helps too, around 6--10 percent in tour length, but it does not close the gap: the GA's tour-aware operators suit the problem better than rotating random-key bits. The number of bits per key does not matter. On knapsack with greedy repair, both algorithms get within 0.1\% of the optimum with no significant difference in final quality; the GA still reaches that level earlier. Repair injects problem knowledge that dominates the choice of representation.}
+\end{frame}
+
+% ============================================================================
+\section{Conclusion}
+
+\begin{frame}{Conclusions}
+  \begin{itemize}
+    \item QIGA implemented for \textbf{knapsack (binary)} and \textbf{TSP (random-key decoder)}; Q-bit observation, rotation, migration, gates
+    \item Fair comparison: \textbf{equal evaluation budget}, 8 instances, 30 seeds, non-parametric tests
+    \item \textbf{With the paper's settings the classical GA converges faster and ends better} on every instance (large, significant effects); QIGA always beats random search
+    \item QIGA's weakness is \textbf{premature collapse}; $H_\varepsilon$ ($\varepsilon\approx0.005$--$0.01$), smaller $\Delta\theta$ and rarer global migration close much of the gap on knapsack
+    \item On TSP the GA's tour-aware operators remain better than random keys
+  \end{itemize}
+  \vspace{1ex}
+  \textbf{Future work:} adaptive rotation angle, hybrid QIGA + local search (2-opt), permutation-aware Q-representations.
+  \note{\textbf{[\pthree, 1:00]} Summarize. We built a working QIGA, compared it fairly, and found that the default quantum-inspired algorithm does not beat a classical GA on convergence speed on these problems. The reason is a measurable one --- the Q-bits collapse --- and the knobs that keep them open recover a large share of the loss on knapsack. Future work: schedule the rotation angle, combine with local search, and design a Q-representation that keeps TSP structure. Thank the audience and invite questions.}
+\end{frame}
+
+\begin{frame}[plain]
+  \centering
+  \vspace{2cm}
+  {\Huge Thank you}
+
+  \vspace{1cm}
+  {\Large Questions?}
+
+  \vspace{1cm}
+  {\footnotesize Code, experiments and figures: repository root (\texttt{README.md}, \texttt{make experiments\_all})}
+  \note{\textbf{Q\&A, all.} Likely questions: (1) Why only 10 Q-chromosomes? That is the paper default; we vary population size in the sweep. (2) Is it truly ``quantum''? No, it is quantum-\emph{inspired}: classical hardware, the Q-bit is a probability model. (3) TSP optimum? Not known; reference is the best tour found by any run. (4) Time per evaluation? Similar order: QIGA 4--12\,s vs.\ GA 4--15\,s per 30k-evaluation run.}
+\end{frame}
+
+\begin{frame}{References}
+  \footnotesize
+  \begin{itemize}
+    \item K.-H. Han, J.-H. Kim. Quantum-inspired evolutionary algorithm for a class of combinatorial optimization. \emph{IEEE TEC} 6(6), 2002.
+    \item K.-H. Han, J.-H. Kim. Quantum-inspired evolutionary algorithms with a new termination criterion, $H_\varepsilon$ gate, and two-phase scheme. \emph{IEEE TEC} 8(2), 2004.
+    \item J. C. Bean. Genetics and random keys for sequencing and optimization. \emph{ORSA J.\ Computing} 6(2), 1994.
+    \item D. Pisinger. Where are the hard knapsack problems? \emph{Computers \& Operations Research} 32(9), 2005.
+    \item A. Vargha, H. D. Delaney. A critique and improvement of the CL common language effect size statistics. \emph{J.\ Educ.\ Behav.\ Stat.} 25(2), 2000.
+    \item F.-A. Fortin et al. DEAP: Evolutionary algorithms made easy. \emph{JMLR} 13, 2012.
+  \end{itemize}
+  \note{Backup slide.}
+\end{frame}
+
+\end{document}
